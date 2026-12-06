@@ -9,7 +9,7 @@ import info
 import utils
 import bedrock_data_retention
 import csv
-import PyPDF2
+from pypdf import PdfReader
 from langchain_core.documents import Document
 from urllib import parse
 
@@ -17,6 +17,7 @@ from io import BytesIO
 from PIL import Image
 from langchain_aws import ChatBedrock
 from langchain_openai import ChatOpenAI
+from langchain_anthropic import ChatAnthropic
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from langchain_core.prompts import MessagesPlaceholder, ChatPromptTemplate
@@ -26,6 +27,11 @@ from langchain.mcp import MCPAdapter
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
+
+try:
+    from llm_gateway_models import LLM_GATEWAY_MODEL_MAP
+except ImportError:
+    from application.llm_gateway_models import LLM_GATEWAY_MODEL_MAP  # type: ignore
 
 import logging
 import sys
@@ -91,6 +97,9 @@ skill_mode = "Disable"
 contextual_embedding = "Enable"
 user_id = "agent"
 multi_region = 'Disable'
+llm_gateway_enabled = False
+llm_gateway_url: str | None = None
+llm_gateway_key: str | None = None
 
 def update(
     modelName=None,
@@ -105,7 +114,7 @@ def update(
 ):
     """Update session knobs. Accepts Streamlit-style and FastAPI-style kwargs."""
     global model_name, model_id, model_type, debug_mode
-    global models, user_id, skill_mode
+    global models, user_id, skill_mode, llm_gateway_enabled
 
     if userId is not None:
         normalized = str(userId).strip()
@@ -130,8 +139,78 @@ def update(
         skill_mode = skillMode
         logger.info(f"skill_mode: {skill_mode}")
 
+    if llmGatewayEnabled is not None and llm_gateway_enabled != llmGatewayEnabled:
+        llm_gateway_enabled = bool(llmGatewayEnabled)
+        logger.info(f"llm_gateway_enabled: {llm_gateway_enabled}")
+
     # Accepted for API compatibility.
-    _ = memoryMode, memoryEnabled, guardrailEnabled, llmGatewayEnabled, reasoningMode
+    _ = memoryMode, memoryEnabled, guardrailEnabled, reasoningMode
+
+
+def _llm_gateway_settings() -> tuple[str, str] | None:
+    """Resolve gateway URL/key from in-memory override or config.json."""
+    if llm_gateway_url and llm_gateway_key:
+        return llm_gateway_url, llm_gateway_key
+    runtime_config = config or utils.load_config()
+    url = (runtime_config.get("llm_gateway_url") or "").strip().rstrip("/")
+    key = (runtime_config.get("llm_gateway_key") or "").strip()
+    if not url or not key:
+        return None
+    return url, key
+
+
+def _build_llm_gateway_chat(profile: dict, max_output_tokens: int):
+    """Build chat model via LiteLLM gateway (ChatAnthropic / ChatOpenAI)."""
+    settings = _llm_gateway_settings()
+    if not settings:
+        logger.warning(
+            "LLM Gateway enabled but llm_gateway_url/llm_gateway_key missing; "
+            "falling back to Bedrock"
+        )
+        return None
+    gateway_url, gateway_key = settings
+
+    gw_model = LLM_GATEWAY_MODEL_MAP.get(model_name)
+    if not gw_model:
+        logger.warning(
+            "LLM Gateway enabled but no model mapping for %s; falling back to Bedrock",
+            model_name,
+        )
+        return None
+
+    model_kind = profile.get("model_type")
+    logger.info(
+        "Using LLM Gateway: url=%s model=%s type=%s",
+        gateway_url,
+        gw_model,
+        model_kind,
+    )
+
+    if model_kind == "openai":
+        return ChatOpenAI(
+            model=gw_model,
+            api_key=gateway_key,
+            base_url=f"{gateway_url}/v1",
+            use_responses_api=True,
+            max_tokens=max_output_tokens,
+            default_headers={"originator": "codex_cli_rs"},
+        )
+
+    if model_kind == "claude":
+        return ChatAnthropic(
+            model=gw_model,
+            api_key=gateway_key,
+            base_url=gateway_url,
+            max_tokens=max_output_tokens,
+            default_headers={"Authorization": f"Bearer {gateway_key}"},
+        )
+
+    logger.warning(
+        "LLM Gateway does not support model_type=%s for %s; falling back to Bedrock",
+        model_kind,
+        model_name,
+    )
+    return None
 
 map_chain = dict() 
 checkpointers = dict() 
@@ -323,6 +402,11 @@ def get_chat():
 
     logger.info(f"LLM: {selected_chat}, bedrock_region: {bedrock_region}, modelId: {modelId}, model_type: {model_type}")
 
+    if llm_gateway_enabled:
+        gateway_chat = _build_llm_gateway_chat(profile, maxOutputTokens)
+        if gateway_chat is not None:
+            return gateway_chat
+
     if is_fable_model(modelId):
         bedrock_data_retention.ensure_fable_data_retention(
             modelId,
@@ -434,7 +518,7 @@ def load_document(file_type, s3_file_name):
     contents = ""
     if file_type == 'pdf':
         contents = doc.get()['Body'].read()
-        reader = PyPDF2.PdfReader(BytesIO(contents))
+        reader = PdfReader(BytesIO(contents))
         
         raw_text = []
         for page in reader.pages:

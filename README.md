@@ -74,6 +74,7 @@ flowchart TB
 |--------|-----|
 | S3 | `storage-for-rag-project-262976740991-us-west-2` |
 | Docs prefix | `docs/rag-managed-kb/` |
+| S3 URI | `s3://storage-for-rag-project-262976740991-us-west-2/docs/rag-managed-kb/` |
 | CloudFront | `E3JDPI9KDXGKCH` (`https://d2o5dvd6brbwot.cloudfront.net`) |
 
 ## 프로젝트 구조

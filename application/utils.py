@@ -309,7 +309,12 @@ def load_config():
         response = sts.get_caller_identity()
         accountId = response["Account"]
         config['accountId'] = accountId
-        config['s3_bucket'] = f'storage-for-{projectName}-{accountId}-{region}'
+        # Shared RAG bucket used across rag-* projects (not per-project name).
+        config['s3_bucket'] = f'storage-for-rag-project-{accountId}-{region}'
+        config['s3_docs_prefix'] = f'docs/{projectName}/'
+        config['s3_uri'] = (
+            f"s3://{config['s3_bucket']}/docs/{projectName}/"
+        )
         
         with open(config_path, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2)    
@@ -494,7 +499,15 @@ def sanitize_data_source_name(name):
 knowledge_base_id = config.get('knowledge_base_id')
 data_source_id = config.get('data_source_id')
 region = config.get('region', 'us-west-2')
-s3_bucket = config.get('s3_bucket', f'storage-for-{projectName}-{accountId}-{region}')
+s3_bucket = config.get(
+    's3_bucket',
+    f'storage-for-rag-project-{accountId}-{region}',
+)
+s3_docs_prefix = config.get('s3_docs_prefix', f'docs/{projectName}/')
+s3_uri = config.get(
+    's3_uri',
+    f's3://{s3_bucket}/{s3_docs_prefix.lstrip("/")}',
+)
 sharing_url = config.get('sharing_url', '')
 
 def update_sharing_url():

@@ -870,6 +870,7 @@ def main():
                 "s3_bucket": s3_bucket_name,
                 "s3_arn": f"arn:aws:s3:::{s3_bucket_name}",
                 "s3_docs_prefix": f"docs/{project_name}/",
+                "s3_uri": f"s3://{s3_bucket_name}/docs/{project_name}/",
                 "sharing_url": f"https://{cloudfront_info['domain']}",
                 "cloudfront_distribution_id": cloudfront_info["id"],
             }

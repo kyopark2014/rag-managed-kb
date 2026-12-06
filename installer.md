@@ -48,7 +48,7 @@ EXISTING_CLOUDFRONT_DISTRIBUTION_ID = "E3JDPI9KDXGKCH"
 AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
 ```
 
-문서 업로드 prefix: `docs/rag-managed-kb/`
+문서 S3 URI: `s3://storage-for-rag-project-262976740991-us-west-2/docs/rag-managed-kb/`
 
 ---
 

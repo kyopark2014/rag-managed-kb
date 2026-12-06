@@ -10,6 +10,13 @@ cd "$ROOT"
 
 echo "==> Frontend build (application/web)"
 cd application/web
+# cp -r of node_modules can turn .bin/tsc into a broken copy (not a symlink).
+# Prefer a clean install when typescript is missing or the shim cannot resolve.
+if [[ ! -f node_modules/typescript/lib/tsc.js ]] || \
+   ! node -e "require('./node_modules/typescript/lib/tsc.js')" >/dev/null 2>&1; then
+  echo "    Cleaning broken/incomplete node_modules..."
+  rm -rf node_modules
+fi
 npm install
 npm run build
 cd "$ROOT"
