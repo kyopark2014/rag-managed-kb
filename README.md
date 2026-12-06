@@ -12,8 +12,9 @@ Amazon Bedrock **Managed Knowledge Base**는 인제스트·임베딩·벡터 스
 2. [시스템 아키텍처](#시스템-아키텍처)
 3. [프로젝트 구조](#프로젝트-구조)
 4. [Managed Knowledge Base](#managed-knowledge-base)
-5. [설치 및 실행](#설치-및-실행)
-6. [참고 문서](#참고-문서)
+5. [Smart Parsing 한계와 실제 예](#smart-parsing-한계와-실제-예)
+6. [설치 및 실행](#설치-및-실행)
+7. [참고 문서](#참고-문서)
 
 ## 시스템 아키텍처
 
@@ -139,6 +140,67 @@ rag-managed-kb/
 }
 ```
 
+## Smart Parsing 한계와 실제 예
+
+Managed KB는 `SMART_PARSING`만 지원합니다(Customer-managed의 `BEDROCK_DATA_AUTOMATION` / `BEDROCK_FOUNDATION_MODEL`은 사용 불가). 스캔·이미지 위주 PDF에서는 텍스트 레이어가 없어 페이지를 이미지로 보고 추출하는데, **한국어 OCR/추출 품질이 자주 낮아** Agent가 “참고 문서의 텍스트 추출 품질이 낮다”고 답하는 경우가 많습니다.
+
+### 관측된 증상
+
+| 증상 | 설명 |
+|------|------|
+| OCR 깨짐 | 한글·표·기호가 의미 없는 영문/기호 문자열로 치환 |
+| 이미지 경로 | Retrieve 메타에 `_media_type: image` — 페이지가 이미지로 파싱됨 |
+| 빈/숫자만 있는 청크 | 본문 대신 `"77"`, `"85"` 같은 값만 남음 |
+| 영문 분석 래퍼 | 원문 대신 `<analysis>…<image_type>Screenshot…` 요약이 청크로 저장 |
+| 수치 질의 실패 | 보험료·가입연령 등 표 수치가 청크에 거의 없음 |
+
+업로드·sync·Retrieve 자체는 성공해도, **청크 텍스트가 부실하면** RAG 답변 품질이 떨어집니다. `MULTI_MODAL_EMBEDDINGS`는 파싱을 건너뛰고 원본을 임베딩하는 경로라, 이런 “텍스트 추출 품질” 문제를 해결하지 않습니다.
+
+### 실제 예 1 — 보일러 에러코드 PDF (`error_code.pdf`)
+
+질의: `보일러 에러 코드 A294`  
+Retrieve는 hit 하지만 청크 앞부분이 OCR 잡음입니다.
+
+```text
+THY lotivlo - AAA00 Hn olo AA vtc - AGG6 lo AHA ivto - AGGS 777 H]] 11 LLO - AGG2 YYY
+- AGG1 lo YOU - A508 12726 111 - A495 10 +3 - 1991 A399 - THE ol 4442 bhAbh lotto
+- A998 =h H]] FCHY lotto by - A999 7hish H]] olo - A A294 - TO OF 4442 bhAth H]] …
+```
+
+코드 번호(`A294`, `A508` 등)는 일부 남아 검색은 되지만, 원인·조치 문장은 원문을 그대로 읽기 어렵습니다. Agent는 깨진 청크를 보고 “OCR이 깨진 부분이 많다”고 한계를 고지합니다.
+
+### 실제 예 2 — 삼성 인터넷정기보험 PDF (스캔본)
+
+질의: `보험료 납입연체 해지`  
+메타데이터: `_media_type: image`, `_excerpt_page_number: 14`  
+청크는 원문 전사가 아니라 **이미지 분석 래퍼** 형태입니다.
+
+```text
+<analysis>
+  <image_type> Screenshot from a user manual or informational document
+    - specifically a text-based informational section with instructional content
+  </image_type>
+  <title> 05 보험료 납입연체 및 보험계약의 해지
+    (Insurance Premium Payment Default and Contract Termination) </title>
+  <caption> Section 05 explaining the conditions and procedures related to
+    insurance premium payment defaults and contract termination … </caption>
+  <extraction>
+    - Section number: 05
+    - Main heading in Korean: "보험료 납입연체 및 보험계약의 해지" …
+```
+
+제목 한글은 잡히지만, 본문·표·수치는 영문 caption/extraction 위주라 **정확한 보험료·가입연령**까지 확인하기 어렵습니다. UI에서도 다음과 같은 안내가 자주 나옵니다.
+
+> 다만 참고 문서의 텍스트 추출 품질이 낮아(스캔 이미지라 OCR이 깨진 부분이 많음)
+> 정확한 보험료·가입연령 수치까지는 확인이 어려운 점, 미리 말씀드립니다
+
+### 완화 방법
+
+1. **텍스트 선택 가능한 PDF**로 변환한 뒤 업로드 (가장 효과적)
+2. 사전 OCR(고품질) 후 텍스트 PDF/문서로 재업로드
+3. 텍스트 추출 품질이 중요한 워크로드는 Customer-managed KB + BDA/FM 파서(`rag-automation` 등) 검토
+4. Smart Parsing 옵션은 `parsingStrategy` 외 모델/프롬프트 튜닝이 없고, 이미지·오디오·비디오 추출 ENABLE/DISABLE과 청킹 정도만 조절 가능
+
 ## 설치 및 실행
 
 ### 1. 인프라
@@ -177,6 +239,8 @@ python uninstaller.py --yes
 - [Amazon Bedrock Knowledge Bases](https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base.html)
 - [Build a managed knowledge base](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-build-managed.html)
 - [Create a managed knowledge base](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-create.html)
+- [Customize ingestion (Smart Parsing)](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-customize-ingestion.html)
+- [Native multimodal processing](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-native-multimodal.html) — `MULTI_MODAL_EMBEDDINGS` (텍스트 OCR 대체 아님)
 - [Amazon S3 managed connector](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-ds-s3.html)
 - [Query managed KB](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-test-retrieve.html)
 - [Managed query configuration](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-test-config.html)

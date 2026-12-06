@@ -38,18 +38,20 @@ def _metadata_attr(
     *,
     string_value: str | None = None,
     number_value: float | int | None = None,
-    boolean_value: bool | None = None,
     string_list_value: Sequence[str] | None = None,
     include_for_embedding: bool = False,
 ) -> dict[str, Any]:
-    """Build one Bedrock KB sidecar metadata attribute."""
+    """Build one Bedrock KB sidecar metadata attribute.
+
+    Managed Knowledge Base S3 sidecars accept STRING / NUMBER / STRING_LIST
+    only (BOOLEAN is rejected at ingestion with
+    ``Invalid custom metadata attribute``).
+    """
     value: dict[str, Any] = {"type": attr_type}
     if attr_type == "STRING":
         value["stringValue"] = string_value or ""
     elif attr_type == "NUMBER":
         value["numberValue"] = number_value if number_value is not None else 0
-    elif attr_type == "BOOLEAN":
-        value["booleanValue"] = bool(boolean_value)
     elif attr_type == "STRING_LIST":
         value["stringListValue"] = list(string_list_value or [])
     else:
@@ -72,6 +74,8 @@ def build_kb_metadata_document(
 
     ``owner`` uses STRING_LIST so Retrieve can use ``listContains``
     (Managed KB ``managedSearchConfiguration`` filter).
+    ``is_confidential`` is stored as STRING ``\"true\"`` / ``\"false\"``
+    because Managed KB rejects BOOLEAN custom metadata.
     All attributes set ``includeForEmbedding`` to false (filter-only).
     ``created_time`` is a Unix epoch in seconds (NUMBER) for range filters.
     """
@@ -102,8 +106,8 @@ def build_kb_metadata_document(
                 include_for_embedding=False,
             ),
             "is_confidential": _metadata_attr(
-                "BOOLEAN",
-                boolean_value=is_confidential,
+                "STRING",
+                string_value="true" if is_confidential else "false",
                 include_for_embedding=False,
             ),
         }
