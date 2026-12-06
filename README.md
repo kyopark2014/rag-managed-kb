@@ -12,7 +12,7 @@ Amazon Bedrock **Managed Knowledge Base**는 인제스트·임베딩·벡터 스
 2. [시스템 아키텍처](#시스템-아키텍처)
 3. [프로젝트 구조](#프로젝트-구조)
 4. [Managed Knowledge Base](#managed-knowledge-base)
-5. [Smart Parsing 한계와 실제 예](#smart-parsing-한계와-실제-예)
+5. [Smart Parsing 한계와 실제 예](#smart-parsing-한계와-실제-예) — [Bedrock vs Context](#bedrock-retrieve-vs-aws-context-agenticretrieve)
 6. [설치 및 실행](#설치-및-실행)
 7. [참고 문서](#참고-문서)
 
@@ -194,12 +194,30 @@ THY lotivlo - AAA00 Hn olo AA vtc - AGG6 lo AHA ivto - AGGS 777 H]] 11 LLO - AGG
 > 다만 참고 문서의 텍스트 추출 품질이 낮아(스캔 이미지라 OCR이 깨진 부분이 많음)
 > 정확한 보험료·가입연령 수치까지는 확인이 어려운 점, 미리 말씀드립니다
 
+### Bedrock Retrieve vs AWS Context AgenticRetrieve
+
+동일 Managed KB(`BTIOGQQUUE`)를 **직접 Retrieve**와 **aws-context `AgenticRetrieve`**로 비교해도, **저장된 청크 텍스트는 같습니다.** Context가 OCR을 고치는 것이 아니라, 깨진/요약된 청크를 LLM이 다시 정리해 답이 더 읽기 좋아 보일 수 있습니다.
+
+| 문서 | 청크 상태 | Bedrock Retrieve | Context AgenticRetrieve |
+|------|-----------|------------------|-------------------------|
+| 삼성 인터넷정기보험 (스캔) | `_media_type: image`, `<analysis>` 래퍼, 한글 비율 ~1–10% | hit + 영문/부분 한글 extraction | 납입최고 14일·유예 7일·부활 3년 등 **한국어 요약은 가능**. 금액·요율 등 표 수치는 여전히 부재 |
+| 보일러 `error_code.pdf` | OCR 잡음(`THY lotivlo…`), 한글 비율 **0%** | hit + `A294` 코드만 잔존 | **원인·조치 확인 불가** — Context도 동일 한계를 고지 |
+
+요점:
+
+1. **보험 PDF처럼** Smart Parsing이 이미지 분석으로 제목·기간 등 키포인트를 남긴 경우 → Context 답이 “잘 읽힌 것처럼” 보일 수 있음 (청크 품질 자체는 미해결)
+2. **보일러 PDF처럼** OCR이 거의 전면 깨진 경우 → Context도 우회 불가
+3. Glue SQL(`businfo_parquet` 등) 성공은 **구조화 데이터 경로**라 OCR 이슈와 무관
+
+상세·재현은 `aws-context`의 `context_agentic_retrieve` / Bedrock `Retrieve`(`managedSearchConfiguration`)로 동일 질의를 비교하면 됩니다.
+
 ### 완화 방법
 
 1. **텍스트 선택 가능한 PDF**로 변환한 뒤 업로드 (가장 효과적)
 2. 사전 OCR(고품질) 후 텍스트 PDF/문서로 재업로드
 3. 텍스트 추출 품질이 중요한 워크로드는 Customer-managed KB + BDA/FM 파서(`rag-automation` 등) 검토
 4. Smart Parsing 옵션은 `parsingStrategy` 외 모델/프롬프트 튜닝이 없고, 이미지·오디오·비디오 추출 ENABLE/DISABLE과 청킹 정도만 조절 가능
+5. aws-context `AgenticRetrieve`는 **답변 UX를 개선할 수 있지만 OCR/청크 품질을 대체하지 않음** — 위 1–3이 근본 대응
 
 ## 설치 및 실행
 
