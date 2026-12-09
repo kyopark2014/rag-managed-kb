@@ -1277,23 +1277,30 @@ def retrieve(query):
     global knowledge_base_id
 
     owner = (user_id or "").strip()
-    vector_cfg = {
+    # Managed KB requires managedSearchConfiguration (not vectorSearchConfiguration).
+    managed_cfg = {
         "numberOfResults": number_of_results,
-        "overrideSearchType": "HYBRID",
+        "rerankingModelType": "MANAGED",
+    }
+    retrieve_kwargs = {
+        "retrievalQuery": {"text": query},
+        "knowledgeBaseId": knowledge_base_id,
+        "retrievalConfiguration": {"managedSearchConfiguration": managed_cfg},
     }
     if owner:
-        vector_cfg["filter"] = {
+        managed_cfg["filter"] = {
             "listContains": {"key": "owner", "value": owner}
         }
+        # ACL-enabled data source: filter by accessControlList Name.
+        retrieve_kwargs["userContext"] = {"userId": owner}
     else:
-        logger.warning("retrieve without user_id; skipping owner metadata filter")
+        logger.warning(
+            "retrieve without user_id; ACL userContext omitted "
+            "(aclEnabled DS returns 0 results)"
+        )
 
     try:
-        response = bedrock_agent_runtime_client.retrieve(
-            retrievalQuery={"text": query},
-            knowledgeBaseId=knowledge_base_id,
-            retrievalConfiguration={"vectorSearchConfiguration": vector_cfg},
-        )
+        response = bedrock_agent_runtime_client.retrieve(**retrieve_kwargs)
     except ClientError as e:
         error_code = e.response.get("Error", {}).get("Code", "")
         
@@ -1322,13 +1329,8 @@ def retrieve(query):
             if updated:
                 # Retry after updating knowledge_base_id
                 try:
-                    response = bedrock_agent_runtime_client.retrieve(
-                        retrievalQuery={"text": query},
-                        knowledgeBaseId=knowledge_base_id,
-                        retrievalConfiguration={
-                            "vectorSearchConfiguration": vector_cfg
-                        },
-                    )
+                    retrieve_kwargs["knowledgeBaseId"] = knowledge_base_id
+                    response = bedrock_agent_runtime_client.retrieve(**retrieve_kwargs)
                     logger.info("Retry successful after updating knowledge_base_id")
                 except Exception as retry_error:
                     logger.error(f"Retry failed after updating knowledge_base_id: {retry_error}")
@@ -1361,10 +1363,13 @@ def retrieve(query):
             location = result["location"]
             if "s3Location" in location:
                 uri = location["s3Location"]["uri"] if location["s3Location"]["uri"] is not None else ""
-                
-                name = uri.split("/")[-1]
-                encoded_name = parse.quote(name)                
-                url = f"{path}/{doc_prefix}{encoded_name}"
+                # Decode percent-encoded Hangul in Bedrock S3 URIs for display.
+                name = parse.unquote(uri.split("/")[-1])
+                if "/docs/" in uri:
+                    relative = parse.unquote(uri.split("/docs/", 1)[1])
+                    url = f"{path}/docs/{parse.quote(relative, safe='/')}"
+                else:
+                    url = f"{path}/{doc_prefix}{parse.quote(name)}"
                 
             elif "webLocation" in location:
                 url = location["webLocation"]["url"] if location["webLocation"]["url"] is not None else ""

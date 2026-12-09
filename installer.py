@@ -337,8 +337,10 @@ def wait_for_data_source_available(
     raise TimeoutError(f"Timed out waiting for data source {data_source_id}")
 
 
-def _managed_s3_data_source_configuration(s3_bucket_name: str) -> Dict:
-    """Managed KB S3 connector with Smart Parsing multimodal extraction."""
+def _managed_s3_data_source_configuration(
+    s3_bucket_name: str, acl_uri: str
+) -> Dict:
+    """Managed KB S3 connector with Smart Parsing + document ACL awareness."""
     expected_prefix = f"docs/{project_name}/"
     return {
         "type": "MANAGED_KNOWLEDGE_BASE_CONNECTOR",
@@ -360,12 +362,16 @@ def _managed_s3_data_source_configuration(s3_bucket_name: str) -> Dict:
             "connectorParameters": {
                 "type": "S3",
                 "version": "1",
+                "aclEnabled": True,
                 "connectionConfiguration": {
                     "bucketName": s3_bucket_name,
                     "bucketOwnerAccountId": account_id,
                 },
                 "filterConfiguration": {
                     "inclusionPrefixes": [expected_prefix],
+                },
+                "aclConfiguration": {
+                    "globalAccessControlListS3Uri": acl_uri,
                 },
             },
         },
@@ -382,9 +388,13 @@ def _managed_vector_ingestion_configuration() -> Dict:
 
 
 def ensure_managed_s3_data_source(
-    knowledge_base_id: str, s3_bucket_name: str
+    knowledge_base_id: str, s3_bucket_name: str, acl_uri: str
 ) -> str:
-    """Create or reuse Managed S3 data source under docs/{project}/."""
+    """Create or reuse Managed S3 data source with aclEnabled under docs/{project}/.
+
+    Existing non-ACL data sources are deleted and recreated — ``aclEnabled``
+    cannot be toggled in place on Managed KB S3 connectors.
+    """
     expected_prefix = f"docs/{project_name}/"
     data_source_name = f"{project_name}-s3"
 
@@ -416,40 +426,60 @@ def ensure_managed_s3_data_source(
         connection = connector_params.get("connectionConfiguration") or {}
         filters = connector_params.get("filterConfiguration") or {}
         prefixes = filters.get("inclusionPrefixes") or []
+        acl_cfg = connector_params.get("aclConfiguration") or {}
         bucket_ok = connection.get("bucketName") == s3_bucket_name
         prefix_ok = expected_prefix in prefixes
+        acl_ok = (
+            connector_params.get("aclEnabled") is True
+            and acl_cfg.get("globalAccessControlListS3Uri") == acl_uri
+        )
 
-        if bucket_ok and prefix_ok:
+        if bucket_ok and prefix_ok and acl_ok:
             logger.info(
-                f"  Data source already exists with correct prefix "
+                f"  Data source already exists with ACL + prefix "
                 f"({expected_prefix}): {ds_id}"
             )
             return ds_id
 
+        reason = (
+            "lacks aclEnabled / ACL URI mismatch"
+            if not acl_ok
+            else "bucket/prefix mismatch"
+        )
         logger.warning(
-            f"  Existing data source {ds_id} does not match expected "
-            f"bucket/prefix; recreating..."
+            f"  Existing data source {ds_id} needs recreate ({reason})..."
         )
         bedrock_agent_client.delete_data_source(
             knowledgeBaseId=knowledge_base_id,
             dataSourceId=ds_id,
         )
-        time.sleep(5)
+        for _ in range(90):
+            ids = [
+                x["dataSourceId"]
+                for x in bedrock_agent_client.list_data_sources(
+                    knowledgeBaseId=knowledge_base_id, maxResults=100
+                ).get("dataSourceSummaries", [])
+            ]
+            if ds_id not in ids:
+                break
+            time.sleep(10)
         break
 
     logger.info(
         f"  Creating Managed S3 data source "
-        f"(Smart Parsing, prefix={expected_prefix})..."
+        f"(Smart Parsing, aclEnabled=true, prefix={expected_prefix})..."
     )
     response = bedrock_agent_client.create_data_source(
         knowledgeBaseId=knowledge_base_id,
         name=data_source_name,
         description=(
             f"Managed S3 connector for {project_name} "
-            f"(Smart Parsing, prefix={expected_prefix})"
+            f"(Smart Parsing + ACL, prefix={expected_prefix})"
         ),
         dataDeletionPolicy="RETAIN",
-        dataSourceConfiguration=_managed_s3_data_source_configuration(s3_bucket_name),
+        dataSourceConfiguration=_managed_s3_data_source_configuration(
+            s3_bucket_name, acl_uri
+        ),
         vectorIngestionConfiguration=_managed_vector_ingestion_configuration(),
     )
     data_source_id = response["dataSource"]["dataSourceId"]
@@ -458,11 +488,46 @@ def ensure_managed_s3_data_source(
     return data_source_id
 
 
+def _delete_shared_project_data_source(knowledge_base_id: str) -> None:
+    """Drop legacy shared ``{project}-s3`` (whole docs/ prefix); per-user DS replaces it."""
+    shared_name = f"{project_name}-s3"
+    listed = bedrock_agent_client.list_data_sources(
+        knowledgeBaseId=knowledge_base_id, maxResults=100
+    )
+    for summary in listed.get("dataSourceSummaries", []):
+        if summary.get("name") != shared_name:
+            continue
+        ds_id = summary["dataSourceId"]
+        logger.warning(
+            "  Deleting legacy shared data source %s (%s); "
+            "uploads create per-user ACL DS instead",
+            shared_name,
+            ds_id,
+        )
+        bedrock_agent_client.delete_data_source(
+            knowledgeBaseId=knowledge_base_id, dataSourceId=ds_id
+        )
+        for _ in range(90):
+            ids = [
+                x["dataSourceId"]
+                for x in bedrock_agent_client.list_data_sources(
+                    knowledgeBaseId=knowledge_base_id, maxResults=100
+                ).get("dataSourceSummaries", [])
+            ]
+            if ds_id not in ids:
+                break
+            time.sleep(10)
+
+
 def create_managed_knowledge_base(
     knowledge_base_role_arn: str, s3_bucket_name: str
 ) -> Dict[str, str]:
-    """Create Bedrock Managed Knowledge Base with managed embedding model."""
+    """Create Managed KB + global ACL. Per-user ACL data sources are created on upload."""
+    from application.services.kb_acl import ensure_global_acl_file
+
     logger.info("[4/5] Creating Managed Knowledge Base")
+    acl_uri = ensure_global_acl_file(s3_client, s3_bucket_name)
+    logger.info(f"  Global ACL URI: {acl_uri}")
 
     existing = None
     try:
@@ -495,10 +560,15 @@ def create_managed_knowledge_base(
                 f"(embeddingModelType=MANAGED)"
             )
             wait_for_knowledge_base_active(kb_id)
-            data_source_id = ensure_managed_s3_data_source(kb_id, s3_bucket_name)
+            _delete_shared_project_data_source(kb_id)
+            logger.info(
+                "  Per-user ACL data sources "
+                f"({project_name}-{{user}}-s3) are created on document upload"
+            )
             return {
                 "knowledge_base_id": kb_id,
-                "data_source_id": data_source_id,
+                "data_source_id": "",
+                "global_acl_uri": acl_uri,
             }
 
         logger.warning(
@@ -512,10 +582,15 @@ def create_managed_knowledge_base(
         name=project_name,
         description=(
             "Fully managed Knowledge Base with service-managed embedding, "
-            "Smart Parsing, and managed vector storage"
+            "Smart Parsing, managed vector storage, and per-user S3 document ACL"
         ),
         roleArn=knowledge_base_role_arn,
-        tags={project_name: "true", "kb-type": "managed"},
+        tags={
+            project_name: "true",
+            "kb-type": "managed",
+            "acl": "enabled",
+            "ds-model": "per-user",
+        },
         knowledgeBaseConfiguration={
             "type": "MANAGED",
             "managedKnowledgeBaseConfiguration": {
@@ -526,11 +601,14 @@ def create_managed_knowledge_base(
     knowledge_base_id = response["knowledgeBase"]["knowledgeBaseId"]
     logger.info(f"✓ Managed Knowledge Base created: {knowledge_base_id}")
     wait_for_knowledge_base_active(knowledge_base_id)
-
-    data_source_id = ensure_managed_s3_data_source(knowledge_base_id, s3_bucket_name)
+    logger.info(
+        f"  Per-user ACL data sources ({project_name}-{{user}}-s3) "
+        "are created on document upload"
+    )
     return {
         "knowledge_base_id": knowledge_base_id,
-        "data_source_id": data_source_id,
+        "data_source_id": "",
+        "global_acl_uri": acl_uri,
     }
 
 
@@ -825,11 +903,19 @@ def main():
         logger.info(f"  CloudFront (shared): https://{cloudfront_info['domain']}")
         logger.info(f"  CloudFront ID: {cloudfront_info['id']}")
         logger.info(f"  Knowledge Base ID: {kb_info['knowledge_base_id']}")
-        logger.info(f"  Data Source ID: {kb_info['data_source_id']}")
+        logger.info(
+            "  Data sources: per-user "
+            f"{project_name}-{{user}}-s3 (created on upload)"
+        )
+        if kb_info.get("data_source_id"):
+            logger.info(f"  Last data source ID: {kb_info['data_source_id']}")
         logger.info(f"  Knowledge Base Role: {knowledge_base_role_arn}")
         logger.info("  KB type: MANAGED (embeddingModelType=MANAGED)")
         logger.info("  Parser: SMART_PARSING (service-managed multimodal)")
         logger.info("  Storage: Bedrock-managed (no OpenSearch)")
+        logger.info("  ACL: per-user DS aclEnabled=true + global ACL JSON")
+        if kb_info.get("global_acl_uri"):
+            logger.info(f"  Global ACL: {kb_info['global_acl_uri']}")
         if agentcore_websearch_gateway_info:
             logger.info(
                 f"  AgentCore Web Search Gateway: "
@@ -866,7 +952,13 @@ def main():
                 "knowledge_base_role": knowledge_base_role_arn,
                 "knowledge_base_type": "MANAGED",
                 "embedding_model_type": "MANAGED",
-                "data_source_id": kb_info["data_source_id"],
+                "data_source_id": kb_info.get("data_source_id") or "",
+                "acl_enabled": True,
+                "per_user_data_source": True,
+                "global_acl_uri": kb_info.get(
+                    "global_acl_uri",
+                    f"s3://{s3_bucket_name}/acl/{project_name}-global-acl.json",
+                ),
                 "s3_bucket": s3_bucket_name,
                 "s3_arn": f"arn:aws:s3:::{s3_bucket_name}",
                 "s3_docs_prefix": f"docs/{project_name}/",

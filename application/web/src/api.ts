@@ -13,6 +13,62 @@ export interface RagUploadResult {
   };
 }
 
+export interface DocumentsDocument {
+  filename?: string;
+  display_name?: string;
+  title?: string;
+  original_filename?: string;
+  status?: string;
+  bytes?: number;
+  md_bytes?: number;
+  md_file?: string;
+  md_path?: string;
+  md_workspace_path?: string;
+  md_url?: string;
+  md_viewer_url?: string;
+  md_available?: boolean;
+  pdf_available?: boolean;
+  pdf_api_url?: string;
+  pdf_url?: string;
+  created_at?: string;
+  extracted_at?: string;
+  error?: string;
+}
+
+export interface DocumentsListResult {
+  documents: DocumentsDocument[];
+  doc_count: number;
+}
+
+export interface DocumentsConfig {
+  foundation_model_parser_enabled: boolean;
+  parallel_processing_enabled: boolean;
+}
+
+export interface DocumentsStatus {
+  status:
+    | "idle"
+    | "queued"
+    | "running"
+    | "ready"
+    | "error"
+    | "unchanged"
+    | "empty"
+    | string;
+  message?: string | null;
+  error?: string | null;
+  last_success_at?: string | null;
+  progress?: {
+    file?: string | null;
+    file_i?: number | null;
+    file_n?: number | null;
+    page?: number | null;
+    page_n?: number | null;
+    pct?: number | null;
+    aggregated?: boolean;
+  } | null;
+}
+
 export interface FileUploadResult {
   ok: boolean;
   file_name: string;
@@ -152,10 +208,62 @@ export const api = {
     request<{ ok: boolean }>(`/api/tasks/${id}`, { method: "DELETE" }),
   getMessages: (id: string) =>
     request<{ messages: Message[] }>(`/api/tasks/${id}/messages`),
+  getDocumentsConfig: () =>
+    request<DocumentsConfig>("/api/documents/config"),
+  putDocumentsConfig: (body: Partial<DocumentsConfig>) =>
+    request<DocumentsConfig>("/api/documents/config", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  getDocumentsList: () =>
+    request<DocumentsListResult>("/api/documents/list"),
+  getDocumentsStatus: () =>
+    request<DocumentsStatus>("/api/documents/status"),
+  syncDocuments: () =>
+    request<DocumentsStatus>("/api/documents/sync", { method: "POST" }),
+  uploadDocumentsFile: async (
+    file: File,
+    options?: { parse?: boolean },
+  ): Promise<{ ok: boolean; document: DocumentsDocument }> => {
+    uiLog("documents:upload start", { name: file.name, size: file.size });
+    const form = new FormData();
+    form.append("file", file);
+    // UTF-8 text field — do not rely on multipart Content-Disposition filename
+    // (ASCII-only fallbacks used to collapse Hangul names to Entra_ID_PDF.pdf).
+    form.append("original_filename", file.name);
+    const parse = options?.parse === false ? 0 : 1;
+    const res = await fetch(`/api/documents/upload?parse=${parse}`, {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      uiError("documents:upload failed", { status: res.status, body: text });
+      let message = text || res.statusText;
+      try {
+        const parsed = JSON.parse(text) as { detail?: string };
+        if (typeof parsed.detail === "string" && parsed.detail) {
+          message = parsed.detail;
+        }
+      } catch {
+        // keep raw text
+      }
+      throw new Error(message);
+    }
+    const data = (await res.json()) as { ok: boolean; document: DocumentsDocument };
+    uiLog("documents:upload complete", data);
+    return data;
+  },
+  deleteDocumentsDocument: (filename: string) =>
+    request<{ ok: boolean }>(`/api/documents/${encodeURIComponent(filename)}`, {
+      method: "DELETE",
+    }),
   uploadToRag: async (file: File): Promise<RagUploadResult> => {
     uiLog("rag:upload start", { name: file.name, size: file.size });
     const form = new FormData();
     form.append("file", file);
+    form.append("original_filename", file.name);
     const res = await fetch("/api/rag/upload", {
       method: "POST",
       credentials: "include",

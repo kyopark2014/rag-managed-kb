@@ -228,6 +228,26 @@ export function SettingsIcon({ className }: IconProps) {
   );
 }
 
+export function DocumentsIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.15"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 2.5h5.5L12.5 5.5V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z" />
+      <path d="M9 2.5V5h3" />
+      <path d="M5.5 8h5" />
+      <path d="M5.5 10.5h5" />
+    </svg>
+  );
+}
+
 export function AppearanceIcon({ className }: IconProps) {
   return (
     <svg

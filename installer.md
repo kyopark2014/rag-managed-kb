@@ -19,11 +19,13 @@
 ### 주요 특징
 
 - **Managed KB**: `type=MANAGED`, `embeddingModelType=MANAGED`
+- **문서 ACL + per-user DS**: 업로드 시 `rag-managed-kb-{user}-s3` (`aclEnabled=true`) 생성
+- **Global ACL**: `acl/rag-managed-kb-global-acl.json`
 - **Smart Parsing**: 멀티모달 문서 파싱 (이미지/오디오/비디오 추출 활성화)
 - **공유 스토리지 재사용**: `storage-for-rag-project-{account}-{region}`
 - **공유 CloudFront 재사용**: `E3JDPI9KDXGKCH`
 - **OpenSearch 미생성**: 벡터 스토어는 Bedrock가 관리
-- **멱등성**: 기존 Managed KB / 데이터 소스 / AgentCore 게이트웨이 재사용
+- **멱등성**: Managed KB / AgentCore 게이트웨이 재사용. 레거시 공유 `rag-managed-kb-s3`는 삭제
 
 ### Customer-managed (`rag-automation`)와의 차이
 
@@ -69,8 +71,9 @@ AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
 | IAM Role | `role-knowledge-base-for-rag-managed-kb-us-west-2` |
 | IAM Role | `role-agentcore-gateway-websearch-for-rag-managed-kb` |
 | Knowledge Base | `rag-managed-kb` (`MANAGED` + managed embedding) |
-| Data Source | `rag-managed-kb-s3` (Managed S3 connector + Smart Parsing) |
-| S3 prefix | `docs/rag-managed-kb/` |
+| Data Source | **업로드 시** `rag-managed-kb-{user}-s3` (per-user + ACL) |
+| Global ACL | `s3://…/acl/rag-managed-kb-global-acl.json` |
+| S3 prefix | `docs/rag-managed-kb/{user}/` |
 
 배포 결과는 `application/config.json`에 기록됩니다.
 
@@ -81,8 +84,8 @@ AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
 1. 공유 S3 버킷 확인 + `docs/rag-managed-kb/` prefix 보장
 2. Knowledge Base IAM 역할 생성 (S3 Get/List + Bedrock Invoke)
 3. AgentCore Web Search 게이트웨이 역할/게이트웨이 확보
-4. Managed Knowledge Base 생성 + S3 데이터 소스 연결
-5. 기존 CloudFront 배포 조회 후 `sharing_url` 기록
+4. Global ACL JSON 업로드 → Managed KB 확보 (공유 DS 제거; **per-user DS는 업로드 시**)
+5. 기존 CloudFront 배포 조회 후 `sharing_url` 기록 (`acl_enabled`, `per_user_data_source`, `global_acl_uri`)
 
 ---
 

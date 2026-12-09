@@ -417,6 +417,12 @@ def persist_config_updates(updates):
         logger.warning("Failed to write config.json: %s", e)
 
 
+def ensure_s3_bucket(bucket_name: str | None = None) -> str:
+    """Return configured shared S3 bucket name (Documents / RAG uploads)."""
+    name = (bucket_name or s3_bucket or config.get("s3_bucket") or "").strip()
+    return name
+
+
 def get_contents_type(file_name):
     if file_name.lower().endswith((".jpg", ".jpeg")):
         content_type = "image/jpeg"

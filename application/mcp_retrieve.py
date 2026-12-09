@@ -62,11 +62,10 @@ def _current_user_id() -> str:
 
 
 def _owner_filter(user_id: str) -> dict:
-    """Filter documents whose STRING_LIST ``owner`` contains user_id.
+    """Secondary filter: STRING_LIST ``owner`` contains user_id.
 
-    Managed KB supports listContains on retrieve filters (startsWith /
-    stringContains are not supported). Sidecar metadata is written by
-    ``services.rag_service``.
+    Primary access control is Managed KB document ACL via ``userContext``.
+    ``listContains`` remains as defense in depth (sidecar from rag_service).
     """
     return {
         "listContains": {
@@ -87,10 +86,12 @@ def _retrieval_configuration(user_id: str) -> dict:
 
 
 def _call_retrieve(query: str, user_id: str):
+    """Retrieve with ACL userContext (required when data source aclEnabled=true)."""
     return bedrock_agent_runtime_client.retrieve(
         retrievalQuery={"text": query},
         knowledgeBaseId=knowledge_base_id,
         retrievalConfiguration=_retrieval_configuration(user_id),
+        userContext={"userId": user_id},
     )
 
 
@@ -169,6 +170,8 @@ def retrieve(query):
             if "text" in content:
                 text = content["text"]
 
+        metadata = result.get("metadata") or {}
+
         if "location" in result:
             location = result["location"]
             if "s3Location" in location:
@@ -177,13 +180,14 @@ def retrieve(query):
                     if location["s3Location"]["uri"] is not None
                     else ""
                 )
-                name = uri.split("/")[-1]
-                encoded_name = parse.quote(name)
+                # Bedrock often returns already percent-encoded S3 URIs; decode
+                # for display so Hangul titles are not shown as %EC%84%A4….
+                name = parse.unquote(uri.split("/")[-1])
                 if "/docs/" in uri:
-                    relative = uri.split("/docs/", 1)[1]
+                    relative = parse.unquote(uri.split("/docs/", 1)[1])
                     url = f"{path}/docs/{parse.quote(relative, safe='/')}"
                 else:
-                    url = f"{path}/{doc_prefix}{encoded_name}"
+                    url = f"{path}/{doc_prefix}{parse.quote(name)}"
             elif "webLocation" in location:
                 url = (
                     location["webLocation"]["url"]
@@ -192,13 +196,23 @@ def retrieve(query):
                 )
                 name = "WEB"
 
+        # Prefer original upload name from sidecar metadata when present.
+        for key in ("original_filename", "source_file", "original_url"):
+            raw_meta = metadata.get(key)
+            if not raw_meta or not isinstance(raw_meta, str):
+                continue
+            candidate = parse.unquote(raw_meta.strip())
+            if key == "original_url":
+                candidate = parse.unquote(candidate.rstrip("/").split("/")[-1])
+            if candidate:
+                name = candidate
+                break
+
         page = None
-        raw_page = (result.get("metadata") or {}).get(
-            "x-amz-bedrock-kb-document-page-number"
-        )
+        raw_page = metadata.get("x-amz-bedrock-kb-document-page-number")
         if raw_page is None:
             # Managed KB reserved fields use underscore prefix
-            raw_page = (result.get("metadata") or {}).get("_page_number")
+            raw_page = metadata.get("_page_number")
         if raw_page is not None:
             try:
                 page = int(raw_page) + 1

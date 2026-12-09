@@ -52,5 +52,6 @@ markitdown[pptx]
 reportlab
 pypdf
 pdfplumber
+pymupdf
 tavily-python
 httpx2

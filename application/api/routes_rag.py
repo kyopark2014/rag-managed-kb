@@ -1,9 +1,10 @@
 import logging
 import os
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from application.api.routes_auth import require_user_id
+from application.services import documents_service as docs
 from application.services.rag_service import RagServiceError, ingest_rag_upload
 
 logger = logging.getLogger("routes_rag")
@@ -30,7 +31,9 @@ RAG_ALLOWED_EXTENSIONS = {
 
 
 def _validate_filename(filename: str) -> str:
-    name = os.path.basename(filename or "").strip()
+    name = docs.sanitize_filename(
+        docs.decode_upload_filename(filename) or filename or ""
+    )
     if not name:
         raise HTTPException(status_code=400, detail="File name is required")
     ext = os.path.splitext(name)[1].lower()
@@ -43,10 +46,17 @@ def _validate_filename(filename: str) -> str:
 
 
 @router.post("/upload")
-async def upload_to_rag(request: Request, file: UploadFile = File(...)):
+async def upload_to_rag(
+    request: Request,
+    file: UploadFile = File(...),
+    original_filename: str | None = Form(None),
+):
     user_id = require_user_id(request)
 
-    file_name = _validate_filename(file.filename or "")
+    preferred = (original_filename or "").strip() or docs.decode_upload_filename(
+        file.filename
+    )
+    file_name = _validate_filename(preferred or file.filename or "")
     file_bytes = await file.read()
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Empty file")

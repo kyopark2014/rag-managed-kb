@@ -7,6 +7,7 @@ application/.session_storage/
 application/data/*.db
 application/data/*.db-shm
 application/data/*.db-wal
+application/data/users/
 application/web/node_modules/
 application/web/dist/
 *.tsbuildinfo
