@@ -662,6 +662,43 @@ def _clear_progress_hook() -> None:
     pdf2text.set_progress_hook(None)
 
 
+def safe_doc_name(filename: str | None) -> str | None:
+    """Return ``filename`` if it is a plain file name, else None.
+
+    Registry contents (document_list.json) are untrusted: reject separators,
+    NUL, "." / ".." and anything that is not already its own basename.
+    """
+    name = _nfc(filename or "").strip()
+    if not name or name in {".", ".."}:
+        return None
+    if "/" in name or "\\" in name or "\0" in name:
+        return None
+    if os.path.basename(name) != name:
+        return None
+    return name
+
+
+def resolve_doc_source(user_id: str | None, filename: str | None) -> Path | None:
+    """Resolve a registry filename to a file strictly inside docs_dir.
+
+    Returns None for unsafe names, symlinks, or paths escaping docs_dir.
+    """
+    name = safe_doc_name(filename)
+    if name is None:
+        return None
+    root = docs_dir(user_id).resolve()
+    candidate = root / name
+    if candidate.is_symlink():
+        return None
+    try:
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError):
+        return None
+    if not resolved.is_relative_to(root):
+        return None
+    return resolved
+
+
 def _parse_and_finalize(
     user_id: str,
     filename: str,
@@ -671,7 +708,10 @@ def _parse_and_finalize(
     file_i: int | None = None,
     file_n: int | None = None,
 ) -> dict[str, Any]:
-    src = docs_dir(user_id) / filename
+    safe_src = resolve_doc_source(user_id, filename)
+    if safe_src is None:
+        raise DocumentsServiceError("Invalid document name", 400)
+    src = safe_src
     if not src.is_file():
         raise DocumentsServiceError(f"Document not found: {filename}", 404)
 
@@ -758,20 +798,25 @@ def _pending_sync_filenames(user_id: str) -> list[str]:
     pending: list[str] = []
     for doc in data.get("documents") or []:
         status = (doc.get("status") or "").strip()
-        filename = (doc.get("filename") or "").strip()
+        filename = safe_doc_name(doc.get("filename"))
         if not filename:
+            if doc.get("filename"):
+                logger.warning("Skipping unsafe registry filename: %r", doc.get("filename"))
             continue
         if status in {"uploaded", "extracting", "error"}:
-            src = docs_dir(user_id) / filename
-            if src.is_file():
+            src = resolve_doc_source(user_id, filename)
+            if src is not None and src.is_file():
                 pending.append(filename)
             continue
         # Re-parse when markdown missing
         if status == "extracted":
             stem = Path(filename).stem
-            if not _resolve_local_markdown(user_id, stem) and (
-                docs_dir(user_id) / filename
-            ).is_file():
+            src = resolve_doc_source(user_id, filename)
+            if (
+                not _resolve_local_markdown(user_id, stem)
+                and src is not None
+                and src.is_file()
+            ):
                 pending.append(filename)
     return pending
 
@@ -1031,14 +1076,22 @@ def upload_document(
 
 def enrich_document(doc: dict[str, Any], user_id: str) -> dict[str, Any]:
     out = dict(doc)
-    filename = out.get("filename") or ""
+    filename = safe_doc_name(out.get("filename")) or ""
+    if not filename:
+        out["md_available"] = False
+        out["pdf_available"] = False
+        return out
     stem = Path(filename).stem
     md_path = _resolve_local_markdown(user_id, stem)
     json_path = json_dir(user_id) / f"{stem}.json"
-    src_path = docs_dir(user_id) / filename
+    src_path = resolve_doc_source(user_id, filename)
 
     out["md_available"] = bool(md_path and md_path.is_file())
-    out["pdf_available"] = src_path.is_file() and Path(filename).suffix.lower() == ".pdf"
+    out["pdf_available"] = (
+        src_path is not None
+        and src_path.is_file()
+        and Path(filename).suffix.lower() == ".pdf"
+    )
     if md_path and md_path.is_file():
         out["md_file"] = md_path.name
         out["md_path"] = str(md_path)
