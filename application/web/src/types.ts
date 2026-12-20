@@ -7,7 +7,6 @@ export interface Task {
   skills: string[];
   mcp_servers: string[];
   guardrail_enabled: boolean;
-  llm_gateway_enabled: boolean;
   memory_enabled: boolean;
   pinned: boolean;
   created_at: string;
@@ -44,16 +43,12 @@ export interface AppConfig {
   skills: string[];
   mcp_servers: string[];
   models: string[];
-  gateway_models?: string[];
   default_model: string;
-  default_gateway_model?: string;
   default_skills: string[];
   default_mcp_servers: string[];
   /** Per-user Settings defaults (shared across all tasks). */
   default_guardrail_enabled?: boolean;
   default_memory_enabled?: boolean;
-  default_llm_gateway_enabled?: boolean;
-  llm_gateway_configured?: boolean;
 }
 
 export interface DashboardSummary {
