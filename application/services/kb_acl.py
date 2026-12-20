@@ -28,10 +28,8 @@ def docs_prefix() -> str:
 def storage_segment(user_id: str) -> str:
     """S3 folder under docs/{project}/ (email → local-part)."""
     raw = (user_id or "").strip()
-    if "@" in raw:
-        raw = raw.split("@", 1)[0].strip()
     segment = (
-        raw.replace("/", "_").replace("\\", "_").replace("..", "_")
+        raw.replace("/", "_").replace("\\", "_").replace("..", "_").lower()
     )
     return segment or "default"
 
