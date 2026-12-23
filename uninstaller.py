@@ -20,7 +20,7 @@ from botocore.exceptions import ClientError
 project_name = "rag-managed-kb"
 region = "us-west-2"
 AGENTCORE_GATEWAY_REGION = "us-west-2"
-AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
+AGENTCORE_WEBSEARCH_GATEWAY_NAME = "agent-gateway"
 EXISTING_CLOUDFRONT_DISTRIBUTION_ID = "E3JDPI9KDXGKCH"
 
 sts_client = boto3.client("sts", region_name=region)
@@ -175,7 +175,7 @@ def _list_all_agentcore_gateway_targets(gateway_id: str):
 
 
 def delete_agentcore_websearch_gateway(skip_confirmation: bool = False) -> bool:
-    """Optionally delete shared managed-agent gateway (default: keep)."""
+    """Optionally delete shared agent-gateway gateway (default: keep)."""
     logger.info("[3/4] AgentCore Web Search gateway")
 
     gateway_id = None
@@ -282,7 +282,7 @@ def main():
         "--delete-agentcore-gateway",
         action="store_true",
         help=(
-            "Delete shared AgentCore managed-agent gateway "
+            "Delete shared AgentCore agent-gateway gateway "
             "(default: keep shared gateway)"
         ),
     )

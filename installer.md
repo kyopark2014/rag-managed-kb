@@ -47,7 +47,7 @@ project_name = "rag-managed-kb"
 region = "us-west-2"
 bucket_name = f"storage-for-rag-project-{account_id}-{region}"
 EXISTING_CLOUDFRONT_DISTRIBUTION_ID = "E3JDPI9KDXGKCH"
-AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
+AGENTCORE_WEBSEARCH_GATEWAY_NAME = "agent-gateway"
 ```
 
 문서 S3 URI: `s3://storage-for-rag-project-262976740991-us-west-2/docs/rag-managed-kb/`
@@ -62,7 +62,7 @@ AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
 |--------|--------|
 | S3 | `storage-for-rag-project-262976740991-us-west-2` |
 | CloudFront | `E3JDPI9KDXGKCH` → `https://d2o5dvd6brbwot.cloudfront.net` |
-| AgentCore Gateway | `managed-agent` (없으면 생성) |
+| AgentCore Gateway | `agent-gateway` (없으면 생성) |
 
 ### 신규 생성
 

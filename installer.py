@@ -21,7 +21,7 @@ from botocore.exceptions import ClientError
 project_name = "rag-managed-kb"  # at least 3 characters
 region = "us-west-2"
 AGENTCORE_GATEWAY_REGION = "us-west-2"
-AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
+AGENTCORE_WEBSEARCH_GATEWAY_NAME = "agent-gateway"
 AGENTCORE_WEBSEARCH_TARGET_NAME = "websearch"
 # Shared with other rag-* projects — do not create a new distribution.
 EXISTING_CLOUDFRONT_DISTRIBUTION_ID = "E3JDPI9KDXGKCH"
@@ -796,7 +796,7 @@ def _ensure_websearch_gateway_target(gateway_id: str) -> str:
 def get_or_create_agentcore_websearch_gateway(
     gateway_service_role_arn: str,
 ) -> Dict[str, str]:
-    """Reuse or create the shared managed-agent websearch gateway."""
+    """Reuse or create the shared agent-gateway websearch gateway."""
     logger.info("[3/5] Ensuring AgentCore Web Search gateway")
 
     gateway_id = None
